@@ -12,9 +12,10 @@ import json
 from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 
 
-# Juros que o cliente paga no total: só crédito parcelado a partir de 7x. De 1x a
-# 6x a loja segue absorvendo a taxa (custo dentro dos 12% de margem).
-EMBED_MIN_INSTALLMENTS = 7
+# Juros que o cliente paga no total: crédito a partir da 1ª parcela (regra da dona,
+# 30/11). Até 26/11 o corte era 7x e a loja absorvia 1x–6x; isso acabou. Débito,
+# boleto, PIX e dinheiro não entram.
+EMBED_MIN_INSTALLMENTS = 1
 
 
 def interest_fee_pct(payment_type, installments, fee_pct) -> Decimal:

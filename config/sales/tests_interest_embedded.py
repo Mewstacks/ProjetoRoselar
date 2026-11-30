@@ -81,10 +81,32 @@ class QuoteInterestTests(TestCase):
         quote = self.quote(down_payment_value=D("500.00"))
         self.assertEqual(simulate_quote(quote)["final_total"], quote.total_value_snapshot)
 
-    def test_up_to_6x_the_store_keeps_absorbing_the_fee(self):
-        quote = self.quote(payment_installments=6, payment_fee_percent=D("3.00"))
+    def test_interest_starts_at_the_first_installment(self):
+        # Regra da dona (30/11): juros desde a 1ª parcela, não só de 7x em diante.
+        # Tudo vira valor à vista (produtos + frete), tira a entrada e o financiado
+        # leva ÷ (1 − taxa). Vale para 1x, 2x... 6x.
+        for installments in (1, 2, 6):
+            PaymentTariff.objects.update_or_create(
+                payment_type="CREDIT_CARD", installments=installments,
+                defaults={"fee_percent": D("3.00")},
+            )
+            quote = self.quote(payment_installments=installments, payment_fee_percent=D("3.00"))
+            # (2251,20 + 225) ÷ 0,97
+            self.assertEqual(quote.total_value_snapshot, D("2552.78"), installments)
+            self.assertEqual(simulate_quote(quote)["final_total"], D("2552.78"), installments)
+
+    def test_down_payment_is_not_financed_on_any_installment(self):
+        quote = self.quote(
+            payment_installments=3, payment_fee_percent=D("3.00"),
+            down_payment_value=D("500.00"),
+        )
+        # 500 + (2476,20 − 500) ÷ 0,97
+        self.assertEqual(quote.total_value_snapshot, D("2537.32"))
+        self.assertEqual(simulate_quote(quote)["final_total"], D("2537.32"))
+
+    def test_pix_and_cash_are_untouched(self):
+        quote = self.quote(payment_type="PIX", payment_installments=1, payment_fee_percent=D("0"))
         self.assertEqual(quote.total_value_snapshot, D("2476.20"))
-        self.assertEqual(simulate_quote(quote)["final_total"], D("2476.20"))
 
     def test_typed_final_price_is_not_touched(self):
         quote = self.quote(total_override=D("2400.00"))
@@ -116,7 +138,42 @@ class NetSalesWithoutInterestTests(QuoteInterestTests):
         self.assertEqual(quote.net_sales_value, D("2251.20"))
         self.assertEqual(simulate_quote(quote)["net_sales_value"], D("2251.20"))
 
-    def test_up_to_6x_net_sales_only_drops_freight(self):
+    def test_6x_net_sales_drops_freight_and_interest(self):
         quote = self.quote(payment_installments=6, payment_fee_percent=D("3.00"))
-        self.assertEqual(quote.interest_snapshot, D("0.00"))
+        # Juros desde 1x: 6x também sai da venda líquida. (2476,20 ÷ 0,97) − 2476,20
+        self.assertEqual(quote.interest_snapshot, D("76.58"))
         self.assertEqual(quote.net_sales_value, D("2251.20"))
+
+
+class FreezeSoldCreditMigrationTests(QuoteInterestTests):
+    """Venda fechada sob a regra antiga (1x-6x sem juros) não muda de total."""
+
+    def _run(self):
+        import importlib
+
+        from django.apps import apps
+
+        mod = importlib.import_module("sales.migrations.0041_freeze_sold_credit_up_to_6x")
+        mod.freeze_sold_without_interest(apps, None)
+
+    def test_sold_up_to_6x_is_frozen(self):
+        quote = self.quote(
+            status=QuoteStatus.CONVERTED, payment_installments=3,
+            payment_fee_percent=D("3.00"),
+        )
+        self.assertTrue(quote.interest_embedded)
+        self._run()
+        quote.refresh_from_db()
+        self.assertFalse(quote.interest_embedded)
+
+    def test_sold_with_a_7x_leg_keeps_its_interest(self):
+        quote = self.quote(status=QuoteStatus.CONVERTED)
+        self._run()
+        quote.refresh_from_db()
+        self.assertTrue(quote.interest_embedded)
+
+    def test_open_quote_is_not_frozen(self):
+        quote = self.quote(payment_installments=3, payment_fee_percent=D("3.00"))
+        self._run()
+        quote.refresh_from_db()
+        self.assertTrue(quote.interest_embedded)

@@ -36,12 +36,16 @@ class DownPaymentSimulationTests(TestCase):
         without_entry = self._simulate(None)
         with_entry = self._simulate(Decimal("5000.00"))
 
-        self.assertEqual(without_entry["payment_fee_value"], Decimal("1000.00"))
-        self.assertEqual(with_entry["final_total"], Decimal("10000.00"))
+        cent = Decimal("0.01")
+        # Juros por dentro desde a 1ª parcela: 10.000 ÷ 0,90 sem entrada.
+        self.assertEqual(without_entry["final_total"], Decimal("11111.11"))
+        self.assertEqual(without_entry["payment_fee_value"].quantize(cent), Decimal("1111.11"))
+        # Entrada à vista não é financiada: 5.000 + 5.000 ÷ 0,90.
+        self.assertEqual(with_entry["final_total"], Decimal("10555.56"))
         self.assertEqual(with_entry["down_payment_value"], Decimal("5000.00"))
-        self.assertEqual(with_entry["financed_value"], Decimal("5000.00"))
-        self.assertEqual(with_entry["payment_fee_value"], Decimal("500.00"))
-        self.assertEqual(with_entry["installment_value_1"] * 6, Decimal("5000.00"))
+        self.assertEqual(with_entry["financed_value"], Decimal("5555.56"))
+        self.assertEqual(with_entry["payment_fee_value"].quantize(cent), Decimal("555.56"))
+        self.assertEqual((with_entry["installment_value_1"] * 6).quantize(cent), Decimal("5555.56"))
 
     def test_saved_entry_is_used_by_quote_and_payment_plan(self):
         user = get_user_model().objects.create_user(
@@ -72,15 +76,20 @@ class DownPaymentSimulationTests(TestCase):
 
         quote.refresh_from_db()
         self.assertEqual(quote.down_payment_value, Decimal("5000.00"))
-        self.assertEqual(simulate_quote(quote)["payment_fee_value"], Decimal("500.00"))
+        cent = Decimal("0.01")
+        self.assertEqual(
+            simulate_quote(quote)["payment_fee_value"].quantize(cent), Decimal("555.56")
+        )
         plan = quote.get_payment_plans()[0]
         self.assertEqual(plan["down_payment"], Decimal("5000.00"))
-        self.assertEqual(plan["primary"]["amount"], Decimal("5000.00"))
-        self.assertEqual(plan["primary"]["installment_value"] * 6, Decimal("5000.00"))
+        self.assertEqual(plan["primary"]["amount"].quantize(cent), Decimal("5555.56"))
+        self.assertEqual(
+            (plan["primary"]["installment_value"] * 6).quantize(cent), Decimal("5555.56")
+        )
 
         detail = self.client.get(reverse("sales:quote_detail", args=[quote.pk]))
         self.assertContains(detail, "Entrada à vista: R$ 5000,00")
-        self.assertContains(detail, "6x de R$ 833,33")
+        self.assertContains(detail, "6x de R$ 925,93")
 
         missing_tariff = self.client.post(url, {
             "action": "save_conditions",

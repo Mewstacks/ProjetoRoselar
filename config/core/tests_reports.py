@@ -218,7 +218,8 @@ class CommissionReportTests(ReportTestBase):
 
         self.assertEqual(len(rows), 2)
         self.assertEqual(sum(r["est_commission"] for r in rows), quote.commission_value)
-        self.assertEqual(sum(r["total_sold"] for r in rows), quote.total_value_snapshot)
+        # Relatório conta venda líquida (sem frete nem juros embutidos).
+        self.assertEqual(sum(r["total_sold"] for r in rows), quote.net_sales_value)
         # Cada participante conta uma participação, mas a venda é uma só.
         self.assertEqual(sum(r["count"] for r in rows), 2)
         self.assertEqual(resp.context["sales_count"], 1)
