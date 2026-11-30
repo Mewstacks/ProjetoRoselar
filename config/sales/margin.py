@@ -263,7 +263,11 @@ def _run_simulation(
         },
         "seller": {
             "commission_pct":   comissao_final,
-            "commission_value": valor_produtos_ajustado * (comissao_final / Decimal('100')),
+            # Base da comissão (regra da dona, 30/11): total pago (produtos +
+            # juros embutidos) menos o frete. Sem juros embutidos e com preço
+            # digitado isso é igual aos produtos, como era antes.
+            "commission_value": max(Decimal('0'), valor_total_venda - freight_value)
+            * (comissao_final / Decimal('100')),
             "sacrifice_active": sacrificio_ativo,
         },
         "main_method": metodo_principal,

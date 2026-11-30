@@ -185,8 +185,13 @@ class CommissionReportTests(ReportTestBase):
             freight_value=Decimal("5000.00"),
             freight_responsible="CARRIER",
         )
-        # Produtos = 1.000; frete = 5.000. A comissão é 3% dos produtos apenas.
-        self.assertEqual(quote.commission_value, Decimal("30.00"))
+        # Base = total com juros − frete (regra da dona, 30/11): o frete em si
+        # nunca entra, só os produtos e os juros que o cliente paga por dentro.
+        base = quote.total_value_snapshot - Decimal("5000.00")
+        self.assertEqual(
+            quote.commission_value, (base * Decimal("0.03")).quantize(Decimal("0.01"))
+        )
+        self.assertLess(quote.commission_value, Decimal("0.03") * quote.total_value_snapshot)
         self.assertGreater(quote.total_value_snapshot, Decimal("5000.00"))
 
     def test_report_sums_persisted_values(self):
@@ -200,8 +205,10 @@ class CommissionReportTests(ReportTestBase):
         resp = self.client.get(reverse("core:report_commissions"), self._period_qs())
 
         self.assertEqual(resp.status_code, 200)
-        # 3% de 1000 + 4% de 1000
-        self.assertEqual(resp.context["total_commission"], Decimal("60.00"))
+        # V-1 (4x): 3% de (1000 com juros por dentro); V-2 (boleto): 3% de 1000
+        expected = sum(q.commission_value for q in Quote.objects.filter(number__in=["V-1", "V-2"]))
+        self.assertEqual(resp.context["total_commission"], expected)
+        self.assertEqual(resp.context["total_commission"], Decimal("61.91"))
         self.assertEqual(resp.context["sales_count"], 2)
         self.assertEqual(resp.context["pending_count"], 0)
 
@@ -217,7 +224,11 @@ class CommissionReportTests(ReportTestBase):
         rows = resp.context["commissions"]
 
         self.assertEqual(len(rows), 2)
-        self.assertEqual(sum(r["est_commission"] for r in rows), quote.commission_value)
+        # Centavo ímpar não divide em dois: cada linha arredonda 15,955 para 15,96.
+        self.assertAlmostEqual(
+            sum(r["est_commission"] for r in rows), quote.commission_value,
+            delta=Decimal("0.01"),
+        )
         # Relatório conta venda líquida (sem frete nem juros embutidos).
         self.assertEqual(sum(r["total_sold"] for r in rows), quote.net_sales_value)
         # Cada participante conta uma participação, mas a venda é uma só.
@@ -599,8 +610,9 @@ class NewCommissionAndReportTests(ReportTestBase):
         quote.refresh_from_db()
 
         self.assertEqual(quote.commission_pct, Decimal("3.00"))
-        self.assertEqual(quote.commission_gross_value, Decimal("270.00"))
-        self.assertEqual(quote.commission_value, Decimal("220.00"))
+        # 12x: o cliente paga juros por dentro, a base é total − frete (30/11).
+        self.assertEqual(quote.commission_gross_value, Decimal("311.42"))
+        self.assertEqual(quote.commission_value, Decimal("261.42"))
 
     def test_freight_report_lists_only_commission_deductions(self):
         quote = self._sale(

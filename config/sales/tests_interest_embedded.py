@@ -113,13 +113,29 @@ class QuoteInterestTests(TestCase):
         self.assertEqual(quote.calculate_rounded_total(), D("2400.00"))
         self.assertEqual(simulate_quote(quote)["final_total"], D("2400.00"))
 
-    def test_interest_does_not_change_commission_or_margin(self):
-        with_interest = simulate_quote(self.quote())
-        without = simulate_quote(self.quote(payment_installments=6, payment_fee_percent=D("3.00")))
-        self.assertEqual(
-            with_interest["seller_commission_gross_value"],
-            without["seller_commission_gross_value"],
+    def test_commission_is_on_total_with_interest_minus_freight(self):
+        # Regra da dona (30/11): comissão = 3% de (total com juros − frete).
+        ctx = simulate_quote(self.quote())
+        # (2766,70 − 225) × 3%
+        self.assertEqual(ctx["seller_commission_gross_value"], D("76.25"))
+
+    def test_commission_base_grows_with_interest_from_1x(self):
+        PaymentTariff.objects.update_or_create(
+            payment_type="CREDIT_CARD", installments=1, defaults={"fee_percent": D("3.00")},
         )
+        ctx = simulate_quote(self.quote(payment_installments=1, payment_fee_percent=D("3.00")))
+        # (2552,78 − 225) × 3%
+        self.assertEqual(ctx["seller_commission_gross_value"], D("69.83"))
+
+    def test_commission_without_interest_is_on_the_products(self):
+        quote = self.quote(payment_type="PIX", payment_installments=1, payment_fee_percent=D("0"))
+        # (2476,20 − 225) × 3%
+        self.assertEqual(simulate_quote(quote)["seller_commission_gross_value"], D("67.54"))
+
+    def test_typed_final_price_commission_is_unchanged(self):
+        quote = self.quote(total_override=D("2400.00"))
+        # Preço digitado: o frete sai com a taxa, 225 ÷ 0,895; (2400 − 251,40) × 3%
+        self.assertEqual(simulate_quote(quote)["seller_commission_gross_value"], D("64.46"))
 
     def test_sold_quote_before_the_rule_keeps_its_total(self):
         quote = self.quote(interest_embedded=False)
